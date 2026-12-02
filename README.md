@@ -7,6 +7,7 @@ Intelij IDEA [plugin](https://github.com/AxeFu/JoverIntellij) для подав�
 * subtract is -
 * multiply is *
 * divide is /
+* negate is -x
 
 # Исходник
 <img width="658" height="429" alt="image" src="https://github.com/user-attachments/assets/dafbebc8-feec-4f34-8493-cbdd61cf69d4" />
