@@ -78,11 +78,11 @@ public class OperatorProcessor extends AbstractProcessor {
         }
         // A new javac round cleans and re-enters the trees, allowing full re-attribution.
         // An empty compilation unit produces no class file.
-        if (changed) {
+        /*if (changed) {
             try (Writer out = processingEnv.getFiler().createSourceFile("jover.internal.__Round" + (++round)).openWriter()) {
                 out.write("// Jover attribution round\n");
             } catch (IOException ex) { throw new IllegalStateException("Cannot schedule Jover attribution round", ex); }
-        }
+        }*/
         return false;
     }
 
