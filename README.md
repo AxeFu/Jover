@@ -10,9 +10,7 @@ Intelij IDEA [plugin](https://github.com/AxeFu/JoverIntellij) для подав�
 * negate is -x
 
 # Исходник
-<img width="712" height="735" alt="image" src="https://github.com/user-attachments/assets/b0be415a-5701-468b-b978-ed0cfffefe5f" />
-<img width="658" height="429" alt="image" src="https://github.com/user-attachments/assets/dafbebc8-feec-4f34-8493-cbdd61cf69d4" />
+<img width="1047" height="484" alt="image" src="https://github.com/user-attachments/assets/62a12af1-ffbc-4719-aeac-97294304e459" />
 
 # Результат компиляции
-<img width="801" height="763" alt="image" src="https://github.com/user-attachments/assets/5cd8cb4c-74e7-463b-bd4a-da4ddc662968" />
-<img width="658" height="429" alt="image" src="https://github.com/user-attachments/assets/5e4ad8d8-12bb-48b4-987b-273637c3505b" />
+<img width="1031" height="422" alt="image" src="https://github.com/user-attachments/assets/05961678-a5e5-4beb-a8e2-42600aa735d6" />
