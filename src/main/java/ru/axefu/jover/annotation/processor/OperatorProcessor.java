@@ -11,8 +11,6 @@ import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeKind;
-import java.io.IOException;
-import java.io.Writer;
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.LinkedHashSet;
@@ -27,9 +25,9 @@ public class OperatorProcessor extends AbstractProcessor {
     private Types types;
     private Attr attr;
     private Log log;
-    private final Set<String> roots = new LinkedHashSet<String>();
-    private final Set<Name> usedNames = new HashSet<Name>();
-    private int round, temp;
+    private final Set<String> roots = new LinkedHashSet<>();
+    private final Set<Name> usedNames = new HashSet<>();
+    private int temp;
 
     @Override public synchronized void init(ProcessingEnvironment processingEnv) {
         super.init(processingEnv);
@@ -50,12 +48,10 @@ public class OperatorProcessor extends AbstractProcessor {
             if (e instanceof TypeElement && trees.getTree(e) instanceof JCClassDecl)
                 roots.add(((TypeElement) e).getQualifiedName().toString());
         }
-        boolean changed = false;
         for (String root : roots) {
             TypeElement e = processingEnv.getElementUtils().getTypeElement(root);
             if (e == null || !(trees.getTree(e) instanceof JCClassDecl)) continue;
             JCClassDecl tree = (JCClassDecl) trees.getTree(e);
-            // Remember inferred declarations before javac synthesizes their type trees.
             java.util.List<JCVariableDecl> inferred = new java.util.ArrayList<JCVariableDecl>();
             tree.accept(new TreeScanner() {
                 @Override public void visitVarDef(JCVariableDecl v) {
@@ -74,7 +70,6 @@ public class OperatorProcessor extends AbstractProcessor {
             Rewriter rewriter = new Rewriter();
             tree.accept(rewriter);
             for (JCVariableDecl v : inferred) v.vartype = null;
-            changed |= rewriter.changed;
         }
         // A new javac round cleans and re-enters the trees, allowing full re-attribution.
         // An empty compilation unit produces no class file.
