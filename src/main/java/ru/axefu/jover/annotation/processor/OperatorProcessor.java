@@ -16,7 +16,6 @@ import java.io.Writer;
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.LinkedHashSet;
-import java.util.HashSet;
 import static com.sun.tools.javac.tree.JCTree.*;
 
 @SupportedAnnotationTypes("*")
@@ -28,8 +27,7 @@ public class OperatorProcessor extends AbstractProcessor {
     private Attr attr;
     private Log log;
     private final Set<String> roots = new LinkedHashSet<String>();
-    private final Set<Name> usedNames = new HashSet<Name>();
-    private int round, temp;
+    private int round;
 
     @Override public synchronized void init(ProcessingEnvironment processingEnv) {
         super.init(processingEnv);
@@ -60,12 +58,7 @@ public class OperatorProcessor extends AbstractProcessor {
             tree.accept(new TreeScanner() {
                 @Override public void visitVarDef(JCVariableDecl v) {
                     if (v.vartype == null || v.declaredUsingVar()) inferred.add(v);
-                    usedNames.add(v.name);
                     super.visitVarDef(v);
-                }
-                @Override public void visitIdent(JCIdent id) {
-                    usedNames.add(id.name);
-                    super.visitIdent(id);
                 }
             });
             Log.DiscardDiagnosticHandler handler = new Log.DiscardDiagnosticHandler(log);
@@ -93,10 +86,10 @@ public class OperatorProcessor extends AbstractProcessor {
         return usable(t) && (t.getKind() == TypeKind.DECLARED || t.getKind() == TypeKind.TYPEVAR)
                 && !t.tsym.getQualifiedName().contentEquals("java.lang.String");
     }
-    private boolean hasMethod(Type t, String name, int arity, boolean isStatic) {
+    private boolean hasMethod(Type t, String name, int arity) {
         if (!receiver(t)) return false;
         for (Symbol s : types.membersClosure(t, false).getSymbolsByName(names.fromString(name))) {
-            if (!(s instanceof Symbol.MethodSymbol) || ((s.flags() & Flags.STATIC) != 0) != isStatic) continue;
+            if (!(s instanceof Symbol.MethodSymbol) || (s.flags() & Flags.STATIC) != 0) continue;
             int count = s.type.getParameterTypes().size();
             if (count == arity || ((s.flags() & Flags.VARARGS) != 0 && arity >= count - 1)) return true;
         }
@@ -112,15 +105,6 @@ public class OperatorProcessor extends AbstractProcessor {
             default: return null;
         }
     }
-    private String reverseMethod(Tag op) {
-        switch (op) {
-            case PLUS: return "radd";
-            case MINUS: return "rsubtract";
-            case MUL: return "rmultiply";
-            case DIV: return "rdivide";
-            default: return null;
-        }
-    }
     private JCMethodInvocation call(int pos, JCExpression lhs, String method, JCExpression... args) {
         return make.at(pos).Apply(List.nil(), make.Select(lhs, names.fromString(method)), List.from(args));
     }
@@ -130,107 +114,20 @@ public class OperatorProcessor extends AbstractProcessor {
 
     private final class Rewriter extends TreeTranslator {
         boolean changed;
-        // Temporaries are declared before the surrounding statement, but initialized at the original evaluation point.
-        ListBuffer<JCStatement> declarations;
-        @Override public void visitBlock(JCBlock tree) {
-            ListBuffer<JCStatement> old = declarations;
-            ListBuffer<JCStatement> stats = new ListBuffer<JCStatement>();
-            for (JCStatement statement : tree.stats) {
-                declarations = new ListBuffer<JCStatement>();
-                JCStatement translated = translate(statement);
-                stats.appendList(declarations.toList());
-                stats.append(translated);
-            }
-            tree.stats = stats.toList();
-            declarations = old;
-            result = tree;
-        }
-        @Override public void visitClassDef(JCClassDecl tree) {
-            ListBuffer<JCStatement> old = declarations;
-            declarations = null;
-            super.visitClassDef(tree);
-            declarations = old;
-        }
-        @Override public void visitLambda(JCLambda tree) {
-            ListBuffer<JCStatement> old = declarations;
-            declarations = null;
-            Type returnType = null;
-            if (tree.body instanceof JCExpression && usable(tree.target)) {
-                try { returnType = tree.getDescriptorType(types).getReturnType(); }
-                catch (Types.FunctionDescriptorLookupError ignored) { }
-            }
-            if (returnType != null) {
-                declarations = new ListBuffer<JCStatement>();
-                boolean compoundBody = tree.body instanceof JCAssignOp;
-                super.visitLambda(tree);
-                if (compoundBody && returnType.hasTag(TypeTag.VOID) && tree.body instanceof JCSwitchExpression) {
-                    JCSwitchExpression expression = (JCSwitchExpression) tree.body;
-                    JCBlock body = (JCBlock) expression.cases.head.body;
-                    ListBuffer<JCStatement> stats = new ListBuffer<JCStatement>();
-                    for (JCStatement statement : body.stats) {
-                        if (statement instanceof JCYield) stats.append(make.Exec(((JCYield) statement).value));
-                        else stats.append(statement);
-                    }
-                    tree.body = make.at(tree.pos).Block(0, declarations.toList().appendList(stats.toList()));
-                } else if (!declarations.isEmpty()) {
-                    JCExpression expr = (JCExpression) tree.body;
-                    JCStatement tail = returnType.hasTag(TypeTag.VOID) ? make.Exec(expr) : make.Return(expr);
-                    tree.body = make.at(tree.pos).Block(0, declarations.toList().append(tail));
-                }
-            } else {
-                super.visitLambda(tree);
-            }
-            declarations = old;
-            result = tree;
-        }
-        @Override public void visitApply(JCMethodInvocation tree) {
-            ListBuffer<JCStatement> old = declarations;
-            Name called = TreeInfo.name(tree.meth);
-            if (called == names._this || called == names._super) declarations = null;
-            super.visitApply(tree);
-            declarations = old;
-        }
         @Override public void visitBinary(JCBinary tree) {
             boolean nativeOp = builtin(tree);
             super.visitBinary(tree);
             String name = method(tree.getTag());
             if (nativeOp || name == null) return;
-            if (hasMethod(tree.lhs.type, name, 1, false)) {
+            if (hasMethod(tree.lhs.type, name, 1)) {
                 result = call(tree.pos, tree.lhs, name, tree.rhs);
                 changed = true;
-            } else {
-                String reverse = reverseMethod(tree.getTag());
-                if (reverse != null && hasMethod(tree.rhs.type, reverse, 2, true) && usable(tree.lhs.type)) {
-                    JCExpression owner = make.at(tree.pos).QualIdent(types.erasure(tree.rhs.type).tsym);
-                    result = call(tree.pos, owner, reverse, tree.lhs, tree.rhs);
-                    changed = true;
-                } else if ((tree.hasTag(Tag.PLUS) || tree.hasTag(Tag.MUL))
-                        && usable(tree.lhs.type)
-                        && hasMethod(tree.rhs.type, name, 1, false)) {
-                    result = commutativeCall(tree, name);
-                    changed = true;
-                }
             }
-        }
-        private JCExpression commutativeCall(JCBinary tree, String method) {
-            // A literal has no evaluation side effects and needs no temporary.
-            if (tree.lhs instanceof JCLiteral) {
-                return call(tree.pos, tree.rhs, method, tree.lhs);
-            }
-            // Java evaluates the left operand first. Preserve this even in
-            // short-circuit branches, initializers and constructor arguments.
-            ListBuffer<JCStatement> local = new ListBuffer<JCStatement>();
-            Name left = initializedTemporary(local, null, tree.lhs, tree.pos);
-            JCExpression invocation = call(tree.pos, tree.rhs, method, make.Ident(left));
-            JCBlock body = make.at(tree.pos).Block(0, local.toList().append(make.Yield(invocation)));
-            JCCase branch = make.Case(com.sun.source.tree.CaseTree.CaseKind.RULE,
-                    List.<JCCaseLabel>of(make.DefaultCaseLabel()), null, List.<JCStatement>of(body), body);
-            return make.SwitchExpression(make.Literal(0), List.of(branch));
         }
         @Override public void visitUnary(JCUnary tree) {
             boolean nativeOp = builtin(tree);
             super.visitUnary(tree);
-            if (!nativeOp && tree.hasTag(Tag.NEG) && hasMethod(tree.arg.type, "negate", 0, false)) {
+            if (!nativeOp && tree.hasTag(Tag.NEG) && hasMethod(tree.arg.type, "negate", 0)) {
                 result = call(tree.pos, tree.arg, "negate");
                 changed = true;
             }
@@ -239,90 +136,52 @@ public class OperatorProcessor extends AbstractProcessor {
             boolean nativeOp = builtin(tree);
             super.visitAssignop(tree);
             String name = method(tree.getTag());
-            if (nativeOp || name == null || !hasMethod(tree.lhs.type, name, 1, false)) return;
+            if (nativeOp || name == null || !hasMethod(tree.lhs.type, name, 1)) return;
             JCExpression target = TreeInfo.skipParens(tree.lhs);
-            JCExpression write, read;
-            ListBuffer<JCStatement> local = new ListBuffer<JCStatement>();
-            boolean scoped = declarations == null;
-            if (target instanceof JCIdent) {
-                JCIdent id = (JCIdent) target;
-                write = id;
-                read = make.at(id.pos).Ident(id.name);
-            } else if (target instanceof JCFieldAccess) {
-                JCFieldAccess f = (JCFieldAccess) target;
-                Symbol s = TreeInfo.symbol(f.selected);
-                boolean qualifierIsType = s instanceof Symbol.TypeSymbol;
-                boolean isSuper = TreeInfo.name(f.selected) == names._super || TreeInfo.name(f.selected) == names._this;
-                if (qualifierIsType || isSuper) {
-                    write = f;
-                    read = make.at(f.pos).Select(f.selected, f.name);
-                } else {
-                    if (!usable(f.selected.type)) return;
-                    scoped |= nonDenotable(f.selected.type);
-                    Name receiver;
-                    if (scoped) {
-                        receiver = initializedTemporary(local, null, f.selected, f.pos);
-                        write = make.at(f.pos).Select(make.Ident(receiver), f.name);
-                    } else {
-                        receiver = temporary(local, f.selected.type, f.pos);
-                        write = make.at(f.pos).Select(save(receiver, f.selected, f.pos), f.name);
-                    }
-                    read = make.at(f.pos).Select(make.Ident(receiver), f.name);
-                }
-            } else if (target instanceof JCArrayAccess) {
-                JCArrayAccess a = (JCArrayAccess) target;
-                if (!usable(a.indexed.type) || !usable(a.index.type)) return;
-                scoped |= nonDenotable(a.indexed.type);
-                Name array, index;
-                if (scoped) {
-                    array = initializedTemporary(local, null, a.indexed, a.pos);
-                    index = initializedTemporary(local, make.TypeIdent(TypeTag.INT), a.index, a.pos);
-                    write = make.at(a.pos).Indexed(make.Ident(array), make.Ident(index));
-                } else {
-                    array = temporary(local, a.indexed.type, a.pos);
-                    index = temporary(local, types.unboxedTypeOrType(a.index.type), a.pos);
-                    write = make.at(a.pos).Indexed(save(array, a.indexed, a.pos), save(index, a.index, a.pos));
-                }
-                read = make.at(a.pos).Indexed(make.Ident(array), make.Ident(index));
-            } else return;
-            JCExpression assignment = make.at(tree.pos).Assign(write, call(tree.pos, read, name, tree.rhs));
-            if (local.isEmpty()) {
-                result = assignment;
-            } else if (!scoped) {
-                declarations.appendList(local.toList());
-                result = assignment;
-            } else {
-                // Expression-only contexts (e.g. field initializers) need a local scope.
-                JCBlock body = make.at(tree.pos).Block(0, local.toList().append(make.Yield(assignment)));
-                JCCase branch = make.Case(com.sun.source.tree.CaseTree.CaseKind.RULE,
-                        List.<JCCaseLabel>of(make.DefaultCaseLabel()), null, List.<JCStatement>of(body), body);
-                result = make.SwitchExpression(make.Literal(0), List.of(branch));
-            }
+            JCExpression read = copyTarget(target);
+            // Do not duplicate a receiver/index with observable evaluation.
+            // Complex compound assignments remain invalid Java rather than
+            // being silently rewritten with different semantics.
+            if (read == null) return;
+            result = make.at(tree.pos).Assign(target, call(tree.pos, read, name, tree.rhs));
             changed = true;
         }
-        private boolean nonDenotable(Type type) {
-            if (type instanceof Type.ArrayType) return nonDenotable(((Type.ArrayType) type).elemtype);
-            return type.tsym.isAnonymous() || type.isIntersection() || types.captures(type).nonEmpty();
+
+        private JCExpression copyTarget(JCExpression target) {
+            if (target instanceof JCIdent) {
+                JCIdent id = (JCIdent) target;
+                return make.at(id.pos).Ident(id.name);
+            }
+            if (target instanceof JCFieldAccess) {
+                JCFieldAccess f = (JCFieldAccess) target;
+                if (!stable(f.selected) && !(TreeInfo.symbol(f.selected) instanceof Symbol.TypeSymbol))
+                    return null;
+                return make.at(f.pos).Select(copy(f.selected), f.name);
+            }
+            if (target instanceof JCArrayAccess) {
+                JCArrayAccess a = (JCArrayAccess) target;
+                if (!stable(a.indexed) || !stable(a.index)) return null;
+                return make.at(a.pos).Indexed(copy(a.indexed), copy(a.index));
+            }
+            return null;
         }
-        private Name freshName() {
-            Name n;
-            do { n = names.fromString("$jover$temporary$" + (++temp)); } while (!usedNames.add(n));
-            return n;
+
+        private boolean stable(JCExpression expression) {
+            JCExpression e = TreeInfo.skipParens(expression);
+            if (e instanceof JCLiteral) return true;
+            Name name = TreeInfo.name(e);
+            if (name == names._this || name == names._super) return true;
+            if (!(e instanceof JCIdent)) return false;
+            Symbol s = TreeInfo.symbol(e);
+            return s instanceof Symbol.VarSymbol && s.owner != null
+                    && s.owner.kind == Kinds.Kind.MTH;
         }
-        private Name initializedTemporary(ListBuffer<JCStatement> local, JCExpression type, JCExpression value, int pos) {
-            Name n = freshName();
-            local.append(make.at(pos).VarDef(make.Modifiers(0), n, type, value));
-            return n;
-        }
-        private Name temporary(ListBuffer<JCStatement> local, Type type, int pos) {
-            Name n = freshName();
-            local.append(make.at(pos).VarDef(make.Modifiers(0), n, make.Type(type), null));
-            return n;
-        }
-        private JCExpression save(Name n, JCExpression value, int pos) {
-            return make.at(pos).Parens(make.Assign(make.Ident(n), value));
+
+        private JCExpression copy(JCExpression expression) {
+            return new TreeCopier<Void>(make).copy(expression);
         }
     }
+
     private static <T> T jbUnwrap(Class<? extends T> iface, T wrapper) {
         try {
             Class<?> api = wrapper.getClass().getClassLoader().loadClass("org.jetbrains.jps.javac.APIWrappers");
